@@ -33,23 +33,30 @@ service cloud.firestore {
       allow delete: if isHost();
     }
 
-    // الإجابات: كل لاعب يكتب ويقرأ إجابته بس، والمقدّم يشوف الكل ويعطي النقاط
-    match /answers/{id} {
-      // بعد كشف النتايج الكل يقدر يشوف الصور
-      allow read: if isHost() || (signedIn() && id.matches('.*_' + request.auth.uid))
-        || (signedIn() && game().phase == 'reveal');
-      allow create, update: if isHost() || (
-        signedIn()
-        && request.resource.data.uid == request.auth.uid
-        && id == request.resource.data.round + '_' + request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'round', 'text', 'image', 'at'])
-        && request.resource.data.text is string
-        && request.resource.data.text.size() <= 400
-        && (!('image' in request.resource.data) || (request.resource.data.image is string
-            && request.resource.data.image.size() < 800000))
-        && (resource == null || !('pts' in resource.data))
+    // الإجابات: الجمل محاولتين، الصور محاولة وحدة، وبس على السؤال الحالي
+    function validAns(id) {
+      let d = request.resource.data;
+      return signedIn()
+        && d.uid == request.auth.uid
+        && id == d.round + '_' + request.auth.uid
+        && d.keys().hasOnly(['uid', 'round', 'grp', 'text', 'image', 'tries', 'at'])
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 400
+        && d.tries is list
+        && (!('image' in d) || (d.image is string && d.image.size() < 800000))
         && game().phase == 'play'
-        && game().rk == request.resource.data.round);
+        && game().rk == d.round
+        && game().grp == d.grp;
+    }
+    match /answers/{id} {
+      allow read: if isHost()
+        || (signedIn() && id.matches('.*_' + request.auth.uid))
+        || (signedIn() && game().phase in ['reveal', 'final']);
+      allow create: if isHost() || (validAns(id) && request.resource.data.tries.size() == 1);
+      allow update: if isHost() || (validAns(id)
+        && game().cur.type == 'text'
+        && resource.data.tries.size() == 1
+        && request.resource.data.tries.size() == 2
+        && !('pts' in resource.data));
       allow delete: if isHost();
     }
   }

@@ -87,3 +87,15 @@ label.f{display:grid;gap:6px;font-weight:600}
 .item .ih{grid-column:1/-1;display:flex;align-items:center;gap:6px}.item .ih .sc{margin-inline-start:auto}.item .ih .sim+.sc{margin-inline-start:6px}
 .score button{min-width:42px}
 .item{grid-template-columns:minmax(0,1fr)}.item .pr{grid-column:1/-1}
+
+/* v3: podium */
+.podium{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;align-items:end}
+.pod{background:#fff;border-radius:18px;padding:14px;border-top:8px solid var(--c);display:grid;gap:4px;text-align:center;justify-items:center}
+.pod .m{font-size:40px;line-height:1}.pod b{font:700 20px "Readex Pro","Lato",sans-serif}.pod small{color:var(--mute)}
+.pod .sc{font:900 26px "Lato",sans-serif;color:var(--b)}.pod .ai{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px}
+.pod.p1{box-shadow:0 0 0 4px var(--y)}
+.tries{display:grid;gap:4px;margin:0;padding:0;list-style:none}.tries li{background:#f6f8fd;border-radius:10px;padding:6px 10px;overflow-wrap:anywhere}
+.qhead{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px;align-items:center;background:#fff;border-radius:16px;padding:12px;margin:22px 0 10px;border:2px solid var(--line)}
+.qhead img{width:120px;aspect-ratio:1;object-fit:cover;border-radius:10px}.qhead .qn{font:900 34px "Lato",sans-serif;color:var(--b);text-align:center}
+.grp{display:grid;gap:8px;margin-bottom:14px}.grp h3{font-size:18px}
+.wait{display:grid;place-items:center;gap:10px;text-align:center;padding:28px}

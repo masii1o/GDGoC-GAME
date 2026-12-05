@@ -3,7 +3,7 @@ import { auth, db, onAuthStateChanged, signInAnonymously, doc, collection, onSna
 
 const $ = (s) => document.querySelector(s);
 let uid = null, S = null, me = null, players = {}, myAns = null, draft = "", draftImg = "", pick = "";
-let lastKey = "", lastHard = "", lastRk = "", unAns = null, unRev = null, revImgs = {}, gotState = false, busy = false;
+let lastKey = "", lastHard = "", lastRk = "", unAns = null, unRev = null, revImgs = {}, gotState = false, busy = false, wasOpen = null;
 
 applyLang();
 $("#lang").textContent = t("lang");
@@ -19,17 +19,17 @@ else {
     uid = u.uid;
     onSnapshot(doc(db, "game", "state"), (s) => {
       gotState = true; S = s.exists() ? s.data() : null;
-      const rk = S?.rk || "";
-      if (unAns?.rk !== rk) {
+      const rk = S?.phase === "play" ? S.rk : "";
+      if ((unAns?.rk || "") !== rk) {
         if (unAns) unAns.off();
         myAns = null;
         unAns = rk ? { rk, off: onSnapshot(doc(db, "answers", rk + "_" + uid), (a) => { myAns = a.exists() ? a.data() : null; render(); }, () => {}) } : null;
       }
-      // in picture rounds, load everyone's pictures once results are shown
-      const wantRev = S?.phase === "reveal" && S?.reveal?.type === "prompt" ? rk : "";
-      if ((unRev?.rk || "") !== wantRev) {
+      // once results are out, load the winners' pictures
+      const wantRev = S?.phase === "reveal" && S?.reveal?.type === "prompt" ? S.grp : "";
+      if ((unRev?.g || "") !== wantRev) {
         if (unRev) unRev.off(); unRev = null; revImgs = {};
-        if (wantRev) unRev = { rk: wantRev, off: onSnapshot(query(collection(db, "answers"), where("round", "==", wantRev)), (q) => { revImgs = {}; q.forEach((d) => (revImgs[d.id] = d.data().image)); lastHard = ""; render(); }, () => {}) };
+        if (wantRev) unRev = { g: wantRev, off: onSnapshot(query(collection(db, "answers"), where("grp", "==", wantRev)), (q) => { revImgs = {}; q.forEach((d) => (revImgs[d.id] = d.data().image)); lastHard = ""; render(); }, () => {}) };
       }
       render();
     }, () => ($("#net").hidden = false));
@@ -38,57 +38,64 @@ else {
   });
 }
 
+const maxTries = () => (S?.cur?.type === "prompt" ? 1 : 2);
+
 function panel() {
   if (!me) {
     return `<div class="card"><h2>${t("joinH")}</h2><p>${t("joinP")}</p>
       <input id="nm" maxlength="24" placeholder="${t("name")}" autocomplete="off" value="${esc($("#nm")?.value || "")}">
       <b>${t("pickDept")}</b>
-      <div class="depts">${Object.entries(DEPTS).map(([k]) => `<button class="dp${k === "pr" ? " y" : ""}${pick === k ? " on" : ""}" style="--c:${DEPTS[k].c}" data-dept="${k}">${dname(k)}</button>`).join("")}</div>
+      <div class="depts">${Object.keys(DEPTS).map((k) => `<button class="dp${k === "pr" ? " y" : ""}${pick === k ? " on" : ""}" style="--c:${DEPTS[k].c}" data-dept="${k}">${dname(k)}</button>`).join("")}</div>
       <button id="join">${t("join")}</button></div>`;
   }
   if (!S) return `<div class="card"><h2>${t("hi")} ${esc(me.name)} 👋</h2><p>${gotState ? t("noGame") : ""}</p></div>`;
-  const label = S.total ? `<div class="rlabel"><span>${t("round")} ${S.idx + 1} ${t("of")} ${S.total}${S.mult > 1 ? ` · <b class="cr">×${S.mult}</b>` : ""}</span><span><span class="dot" style="--c:${DEPTS[me.dept]?.c}"></span>${esc(me.name)} · ${dname(me.dept)}</span></div>` : "";
+  const tag = `<span><span class="dot" style="--c:${DEPTS[me.dept]?.c}"></span>${esc(me.name)} · ${dname(me.dept)}</span>`;
   if (S.phase === "lobby") return `<div class="card"><h2>${t("hi")} ${esc(me.name)} 👋</h2><p><span class="dot" style="--c:${DEPTS[me.dept]?.c}"></span>${t("team")} ${dname(me.dept)}</p><p>${t("wait")}</p></div>`;
   if (S.phase === "play") {
-    const isP = S.cur?.type === "prompt", left = timeLeft(S) > 0;
+    const label = `<div class="rlabel"><span>${t("round")} ${esc(S.grpNo)} · ${t("q")} ${S.qi + 1} ${t("of")} ${S.qn}${S.mult > 1 ? ` · <b class="cr">×${S.mult}</b>` : ""}</span>${tag}</div>`;
+    const isP = S.cur?.type === "prompt", open = timeLeft(S) > 0, used = myAns?.tries?.length || 0, can = open && used < maxTries();
     const img = draftImg || safeImg(myAns?.image);
-    return `<div class="stage">${label}${stageHTML(S)}
-      <div class="card"><h2>${t(isP ? "promptH" : "textH")}</h2><p>${t(isP ? "promptP" : "textP")}</p>
-      ${isP ? `<label class="up${img ? " has" : ""}">${img ? `<img src="${img}" alt="">` : ""}<span>${img ? t("changeImg") : t("pickImg")}</span><input type="file" id="img" accept="image/*" ${left ? "" : "disabled"} hidden></label>` : ""}
-      <textarea id="ans" maxlength="400" placeholder="${t(isP ? "yourPrompt" : "yourGuess")}" ${left ? "" : "disabled"}>${esc(draft || myAns?.text || "")}</textarea>
-      <div class="row"><button id="send" ${left ? "" : "disabled"}>${myAns ? t("update") : t("send")}</button>${myAns ? `<span class="ok">${t("sent")}</span>` : ""}</div>
-      <small class="mute">${left ? t("canEdit") : t("timeUp")}</small></div></div>`;
+    const triesList = used ? `<b>${t("yourTries")}</b><ul class="tries">${myAns.tries.map((x, i) => `<li>${i + 1}. ${esc(x)}</li>`).join("")}</ul>` : "";
+    let body;
+    if (!open) body = `<div class="card wait"><div class="spin"></div><h2>${t("waitNext")}</h2>${isP && img ? `<img src="${img}" style="max-width:200px;border-radius:12px" alt="">` : ""}${triesList}</div>`;
+    else if (!can) body = `<div class="card"><h2>${t("noTries")}</h2>${isP && img ? `<img src="${img}" style="max-width:240px;border-radius:12px" alt="">` : ""}${triesList}<small class="mute">${t("waitNext").split("…")[0]}…</small></div>`;
+    else body = `<div class="card"><h2>${t(isP ? "promptH" : "textH")}</h2><p>${t(isP ? "promptP" : "textP")}</p>
+      ${isP ? `<label class="up${img ? " has" : ""}">${img ? `<img src="${img}" alt="">` : ""}<span>${img ? t("changeImg") : t("pickImg")}</span><input type="file" id="img" accept="image/*" hidden></label>` : triesList}
+      <textarea id="ans" maxlength="400" placeholder="${t(isP ? "yourPrompt" : "yourGuess")}">${esc(draft)}</textarea>
+      <div class="row"><button id="send">${t("send")}${isP ? "" : ` (${t("attempt")} ${used + 1}/2)`}</button>${!isP && used === 1 ? `<span class="ok">${t("lastTry")}</span>` : ""}</div></div>`;
+    return `<div class="stage">${label}${stageHTML(S)}${body}</div>`;
   }
-  if (S.phase === "review") return `<div class="stage">${label}${stageHTML(S)}<div class="card"><div class="spin"></div><h2>${t("judging")}</h2><p>${t("judgingP")}</p></div></div>`;
+  if (S.phase === "review") return `<div class="card wait"><div class="spin"></div><h2>${t("roundEnd")}</h2><p>${t("judgingP")}</p></div>`;
   if (S.phase === "reveal") {
-    const mine = (S.reveal?.list || []).find((x) => x.uid === uid);
-    return `<div class="stage">${label}${stageHTML(S)}<div class="card"><h2>${mine ? `${t("yourPts")}: ${mine.pts || 0}` : t("noPart")}</h2></div></div>${revealHTML(S, players, uid, revImgs)}`;
+    const mine = S.reveal?.pts?.[uid];
+    return `<div class="card"><h2>${t("yourRound")}: ${mine || 0}</h2></div>${revealHTML(S, players, uid, revImgs)}`;
   }
   return `<div class="card"><h2>${t("finalH")}</h2><p>${t("thanks")}</p></div>`;
 }
 
 function render() {
   if (!configured) return;
-  const hard = [!!me, S?.phase, S?.rk, !!S].join("|");
-  const soft = [pick, S?.showNames, S?.sticker, S?.deptMode, S?.reveal?.list?.length, !!myAns, myAns?.at, S?.endsAt, S?.idx].join("|");
-  // keep the form alive while the player is typing, unless the round itself changed
+  const open = S?.phase === "play" && timeLeft(S) > 0;
+  const hard = [!!me, S?.phase, S?.rk, !!S, open].join("|");
+  const soft = [pick, S?.showNames, S?.sticker, S?.showSim, S?.deptMode, S?.reveal?.top?.length, myAns?.tries?.length, myAns?.at, S?.endsAt].join("|");
+  // keep the form alive while the player is typing, unless the question itself changed
   const typing = document.activeElement?.id === "ans";
   if (hard !== lastHard || (soft !== lastKey && !typing && !busy)) {
     if (S?.rk !== lastRk || S?.phase !== "play") { draft = ""; draftImg = ""; }
     lastRk = S?.phase === "play" ? S.rk : "";
-    $("#app").innerHTML = panel(); lastHard = hard; lastKey = soft;
+    $("#app").innerHTML = panel(); lastHard = hard; lastKey = soft; wasOpen = open;
   }
   renderBoards(); tick();
 }
 function renderBoards() {
-  $("#boards").innerHTML = S && me && (S.phase === "reveal" || S.phase === "final" || Object.keys(S.board || {}).length) ? boardsHTML(S, players, uid) : "";
+  $("#boards").innerHTML = S && me && (S.phase === "reveal" || S.phase === "final") ? boardsHTML(S, players, uid) : "";
 }
 function tick() {
   const el = $("#timer");
   if (S?.phase !== "play") { el.textContent = ""; return; }
   const s = timeLeft(S);
   el.textContent = fmt(s); el.className = s <= 10 ? "low" : "";
-  if (!s) document.querySelectorAll("#ans,#send,#img").forEach((e) => (e.disabled = true));
+  if (wasOpen && !s) render(); // time ran out: switch to the waiting card
 }
 setInterval(tick, 250);
 
@@ -113,13 +120,14 @@ document.addEventListener("click", async (e) => {
   if (b.id === "send") {
     const text = $("#ans").value.trim().slice(0, 400);
     const isP = S?.cur?.type === "prompt";
-    const image = draftImg || safeImg(myAns?.image);
-    if (!S?.rk || timeLeft(S) <= 0) return;
-    if (isP && !image) return toast(t("needImg"));
+    const tries = [...(myAns?.tries || [])];
+    if (!S?.rk || S.phase !== "play" || timeLeft(S) <= 0 || tries.length >= maxTries()) return;
+    if (isP && !draftImg) return toast(t("needImg"));
     if (!text) return toast(isP ? t("needPrompt") : t("yourGuess"));
+    tries.push(text);
     b.disabled = true; busy = true; b.textContent = t("uploading");
-    const data = { uid, round: S.rk, text, at: Date.now() };
-    if (isP) data.image = image;
+    const data = { uid, round: S.rk, grp: S.grp, text, tries, at: Date.now() };
+    if (isP) data.image = draftImg;
     try {
       await setDoc(doc(db, "answers", S.rk + "_" + uid), data);
       draft = ""; draftImg = ""; myAns = data; toast(t("sent"));

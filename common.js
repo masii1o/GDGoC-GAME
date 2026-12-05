@@ -31,7 +31,7 @@ const STR = {
     you: "أنت", yourPts: "نقاطك بالجولة", noPart: "ما شاركت بهالجولة", finalH: "انتهت اللعبة 🏁", thanks: "شكراً على المشاركة!",
     last: "آخر مركز: قسم", lastP: "نشدّ حيلكم المرة الجاية 😂", offline: "انقطع الاتصال… نحاول نرجع", target: "الصورة الأصلية", theirs: "صورتهم",
     errJoin: "ما قدرنا ندخلك، جرّب مرة ثانية", errSend: "ما انرسلت، جرّب مرة ثانية", errImg: "ما قدرنا نقرأ الصورة، جرّب صورة ثانية", setup: "الموقع يحتاج إعدادات Firebase (شوف README).",
-    noGame: "المقدّم ما جهّز اللعبة للحين…", origPrompt: "برومبت الصورة الأصلية", x: "× النقاط"
+    noGame: "المقدّم ما جهّز اللعبة للحين…", q: "السؤال", attempt: "محاولة", lastTry: "باقي لك محاولة وحدة", noTries: "خلصت محاولاتك ✓", yourTries: "محاولاتك", waitNext: "خلص وقت السؤال… انتظر اللي بعده", roundEnd: "خلصت الجولة! المقدّم يحكم الحين…", top3: "أول ثلاث مراكز", yourRound: "نقاطك بالجولة", answers: "الإجابات الصحيحة", origPrompt: "برومبت الصورة الأصلية", x: "× النقاط"
   },
   en: {
     title: "Decode It!", sub: "Sunday event · Google Developer Group KAU", lang: "العربية",
@@ -48,7 +48,7 @@ const STR = {
     you: "You", yourPts: "Your points this round", noPart: "You didn't play this round", finalH: "Game over 🏁", thanks: "Thanks for playing!",
     last: "Last place:", lastP: "Better luck next time 😂", offline: "Connection lost… reconnecting", target: "Original", theirs: "Theirs",
     errJoin: "Couldn't join, try again", errSend: "Couldn't send, try again", errImg: "Couldn't read that image, try another", setup: "Firebase settings are missing (see README).",
-    noGame: "The host hasn't set up the game yet…", origPrompt: "The original prompt", x: "× points"
+    noGame: "The host hasn't set up the game yet…", q: "Question", attempt: "attempt", lastTry: "One attempt left", noTries: "No attempts left ✓", yourTries: "Your attempts", waitNext: "Time's up… next question coming", roundEnd: "Round over! The host is judging…", top3: "Top 3", yourRound: "Your points this round", answers: "Correct answers", origPrompt: "The original prompt", x: "× points"
   }
 };
 
@@ -122,20 +122,20 @@ export function boardsHTML(S, players, myUid) {
   ${members.length ? `<h2 class="sec">${t("memberBoard")}</h2><div class="board">${members.map(([u, v], i) => `<div class="pl" style="--c:${DEPTS[players[u]?.dept]?.c || "#999"}"><span>${i === 0 && S.showNames ? "👑 " : ""}${who(u)}</span><b>${v}</b></div>`).join("")}</div>` : ""}`;
 }
 
-// imgs: {answerId: dataURL} for picture rounds
+// Round results: podium of the top 3, plus correct answers. imgs: {answerId: dataURL}
 export function revealHTML(S, players, myUid, imgs = {}) {
   const r = S.reveal; if (!r) return "";
   const who = (u) => (S.showNames || u === myUid) ? `<b>${esc(players[u]?.name || "")}</b>` : `<b>${t("hidden")} ${esc(dname(players[u]?.dept))}</b>`;
-  const isP = r.type === "prompt";
+  const medal = ["🥇", "🥈", "🥉"];
   return `
-  <h2 class="sec">${t("roundRes")}</h2>
-  ${r.answer ? `<div class="secret"><b>🔓 ${t(isP ? "origPrompt" : "answerWas")}:</b> ${esc(r.answer)}</div>` : ""}
-  <div class="res${isP ? " pics" : ""}">${(r.list || []).map((x) => `
-    <div class="item" style="--c:${DEPTS[players[x.uid]?.dept]?.c || "#999"}">
-      ${isP && safeImg(imgs[x.id]) ? `<img class="ai" src="${safeImg(imgs[x.id])}" alt="">` : ""}
-      <div class="ih"><span class="dot"></span>${who(x.uid)}${isP && x.sim != null ? `<span class="sim">${esc(x.sim)}% ${t("match")}</span>` : ""}<span class="sc">+${esc(x.pts || 0)}</span></div>
-      <div class="pr">«${esc(x.text)}»</div></div>`).join("") || `<p class="mute">${t("noAns")}</p>`}
-  </div>`;
+  <h2 class="sec">${t("top3")} · ${t("round")} ${esc(r.grpNo)}</h2>
+  <div class="podium">${(r.top || []).map((x, i) => `
+    <div class="pod p${i + 1}" style="--c:${DEPTS[players[x.uid]?.dept]?.c || "#999"}">
+      ${safeImg(imgs[x.aid]) ? `<img class="ai" src="${safeImg(imgs[x.aid])}" alt="">` : ""}
+      <span class="m">${medal[i]}</span>${who(x.uid)}${S.showNames || x.uid === myUid ? `<small>${esc(dname(players[x.uid]?.dept))}</small>` : ""}
+      <span class="sc">${esc(x.pts)} ${t("pts")}</span>${S.showSim && x.sim != null ? `<span class="sim">${esc(x.sim)}% ${t("match")}</span>` : ""}
+    </div>`).join("") || `<p class="mute">${t("noAns")}</p>`}</div>
+  ${(r.answers || []).length ? `<h2 class="sec">${r.type === "prompt" ? t("origPrompt") : t("answers")}</h2><div class="res">${r.answers.map((x, i) => `<div class="secret"><b>${i + 1}.</b> ${x.q ? `<span class="mute">${esc(x.q)}</span> ← ` : ""}<b>${esc(x.a)}</b></div>`).join("")}</div>` : ""}`;
 }
 
 export function stageHTML(S) {

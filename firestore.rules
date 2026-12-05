@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ⬇️ حطي إيميل حساب المقدّم هنا (نفس الإيميل اللي سوّيتيه في Authentication → Users)
+    function isHost() {
+      return request.auth != null
+        && request.auth.token.email in ['maralsahafiwork@gmail.com'];
+    }
+    function signedIn() { return request.auth != null; }
+    function game() { return get(/databases/$(database)/documents/game/state).data; }
+
+    // حالة اللعبة: الكل يقرأ، المقدّم بس يكتب
+    match /game/state {
+      allow read: if true;
+      allow write: if isHost();
+    }
+
+    // الأسئلة والإجابات الصحيحة: للمقدّم بس
+    match /rounds/{id}  { allow read, write: if isHost(); }
+    match /secrets/{id} { allow read, write: if isHost(); }
+
+    // اللاعبين: الكل يقرأ الأسماء، وكل واحد يكتب نفسه بس
+    match /players/{uid} {
+      allow read: if true;
+      allow create, update: if isHost() || (
+        signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'dept', 'at'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 24
+        && request.resource.data.dept in ['tech', 'cme', 'media', 'pr']);
+      allow delete: if isHost();
+    }
+
+    // الإجابات: كل لاعب يكتب ويقرأ إجابته بس، والمقدّم يشوف الكل ويعطي النقاط
+    match /answers/{id} {
+      // بعد كشف النتايج الكل يقدر يشوف الصور
+      allow read: if isHost() || (signedIn() && id.matches('.*_' + request.auth.uid))
+        || (signedIn() && game().phase == 'reveal');
+      allow create, update: if isHost() || (
+        signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && id == request.resource.data.round + '_' + request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'round', 'text', 'image', 'at'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 400
+        && (!('image' in request.resource.data) || (request.resource.data.image is string
+            && request.resource.data.image.size() < 800000))
+        && (resource == null || !('pts' in resource.data))
+        && game().phase == 'play'
+        && game().rk == request.resource.data.round);
+      allow delete: if isHost();
+    }
+  }
+}

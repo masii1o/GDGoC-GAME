@@ -99,3 +99,7 @@ label.f{display:grid;gap:6px;font-weight:600}
 .qhead img{width:120px;aspect-ratio:1;object-fit:cover;border-radius:10px}.qhead .qn{font:900 34px "Lato",sans-serif;color:var(--b);text-align:center}
 .grp{display:grid;gap:8px;margin-bottom:14px}.grp h3{font-size:18px}
 .wait{display:grid;place-items:center;gap:10px;text-align:center;padding:28px}
+
+.rank{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.rank .rn{display:inline-grid;place-items:center;min-width:28px;height:28px;border-radius:50%;background:#eef1f7;margin-inline-end:6px;font:900 14px "Lato",sans-serif}
+.pl.me{box-shadow:0 0 0 3px var(--y)}

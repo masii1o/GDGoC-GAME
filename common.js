@@ -17,7 +17,7 @@ export const DEPTS = {
 
 const STR = {
   ar: {
-    title: "فكّ اللغز!", sub: "فعالية الأحد · Google Developer Group KAU", lang: "English",
+    title: "فكّ اللغز!", sub: "Google Developer Group KAU", lang: "English",
     joinH: "ادخل اللعبة", joinP: "اكتب اسمك واختر قسمك، ونقاطك تنحسب لك ولقسمك.", name: "اسمك", join: "ادخل",
     pickDept: "اختر قسمك", needName: "اكتب اسمك", hi: "أهلاً", team: "تلعب مع قسم",
     wait: "انتظر المقدّم يبدأ الجولة…", round: "الجولة", of: "من",
@@ -31,10 +31,10 @@ const STR = {
     you: "أنت", yourPts: "نقاطك بالجولة", noPart: "ما شاركت بهالجولة", finalH: "انتهت اللعبة 🏁", thanks: "شكراً على المشاركة!",
     last: "آخر مركز: قسم", lastP: "نشدّ حيلكم المرة الجاية 😂", offline: "انقطع الاتصال… نحاول نرجع", target: "الصورة الأصلية", theirs: "صورتهم",
     errJoin: "ما قدرنا ندخلك، جرّب مرة ثانية", errSend: "ما انرسلت، جرّب مرة ثانية", errImg: "ما قدرنا نقرأ الصورة، جرّب صورة ثانية", setup: "الموقع يحتاج إعدادات Firebase (شوف README).",
-    noGame: "المقدّم ما جهّز اللعبة للحين…", q: "السؤال", attempt: "محاولة", lastTry: "باقي لك محاولة وحدة", noTries: "خلصت محاولاتك ✓", yourTries: "محاولاتك", waitNext: "خلص وقت السؤال… انتظر اللي بعده", roundEnd: "خلصت الجولة! المقدّم يحكم الحين…", top3: "أول ثلاث مراكز", yourRound: "نقاطك بالجولة", answers: "الإجابات الصحيحة", origPrompt: "برومبت الصورة الأصلية", x: "× النقاط"
+    noGame: "المقدّم ما جهّز اللعبة للحين…", q: "السؤال", attempt: "محاولة", lastTry: "باقي لك محاولة وحدة", noTries: "خلصت محاولاتك ✓", yourTries: "محاولاتك", waitNext: "خلص الوقت…", next: "التالي ←", skip: "تخطّ ←", finish: "إنهاء الجولة ✓", doneRound: "خلّصت الجولة! 🎉", waitRound: "انتظر المقدّم يفتح الجولة الجاية…", secs: "ث", roundEnd: "خلصت الجولة! المقدّم يحكم الحين…", top3: "أول ثلاث مراكز", yourRound: "نقاطك بالجولة", answers: "الإجابات الصحيحة", origPrompt: "برومبت الصورة الأصلية", x: "× النقاط"
   },
   en: {
-    title: "Decode It!", sub: "Sunday event · Google Developer Group KAU", lang: "العربية",
+    title: "Decode It!", sub: "Google Developer Group KAU", lang: "العربية",
     joinH: "Join the game", joinP: "Enter your name and pick your department — your points count for you and your team.", name: "Your name", join: "Join",
     pickDept: "Pick your department", needName: "Enter your name", hi: "Hi", team: "Playing for",
     wait: "Waiting for the host to start the round…", round: "Round", of: "of",
@@ -48,7 +48,7 @@ const STR = {
     you: "You", yourPts: "Your points this round", noPart: "You didn't play this round", finalH: "Game over 🏁", thanks: "Thanks for playing!",
     last: "Last place:", lastP: "Better luck next time 😂", offline: "Connection lost… reconnecting", target: "Original", theirs: "Theirs",
     errJoin: "Couldn't join, try again", errSend: "Couldn't send, try again", errImg: "Couldn't read that image, try another", setup: "Firebase settings are missing (see README).",
-    noGame: "The host hasn't set up the game yet…", q: "Question", attempt: "attempt", lastTry: "One attempt left", noTries: "No attempts left ✓", yourTries: "Your attempts", waitNext: "Time's up… next question coming", roundEnd: "Round over! The host is judging…", top3: "Top 3", yourRound: "Your points this round", answers: "Correct answers", origPrompt: "The original prompt", x: "× points"
+    noGame: "The host hasn't set up the game yet…", q: "Question", attempt: "attempt", lastTry: "One attempt left", noTries: "No attempts left ✓", yourTries: "Your attempts", waitNext: "Time's up…", next: "Next →", skip: "Skip →", finish: "Finish round ✓", doneRound: "Round done! 🎉", waitRound: "Waiting for the host to open the next round…", secs: "s", roundEnd: "Round over! The host is judging…", top3: "Top 3", yourRound: "Your points this round", answers: "Correct answers", origPrompt: "The original prompt", x: "× points"
   }
 };
 
@@ -110,7 +110,7 @@ export function boardsHTML(S, players, myUid) {
   const mx = Math.max(1, ...Object.values(tot));
   const playing = sorted.filter(([k]) => has[k]);
   const last = playing.length > 1 && playing[0][1] > 0 ? playing[playing.length - 1][0] : null;
-  const showSticker = S.sticker && last && (S.phase === "reveal" || S.phase === "final");
+  const showSticker = S.sticker && last && (S.revealOn || S.final);
   const members = Object.entries(S.board || {}).filter(([u]) => players[u]).sort((a, b) => b[1] - a[1]);
   const who = (u) => (S.showNames || u === myUid) ? esc(players[u]?.name || "") + (u === myUid ? ` (${t("you")})` : "") : `${t("hidden")} ${esc(dname(players[u]?.dept))}`;
   return `

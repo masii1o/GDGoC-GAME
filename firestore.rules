@@ -2,7 +2,6 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ⬇️ حطي إيميل حساب المقدّم هنا (نفس الإيميل اللي سوّيتيه في Authentication → Users)
     function isHost() {
       return request.auth != null
         && request.auth.token.email in ['maralsahafiwork@gmail.com'];
@@ -10,17 +9,21 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function game() { return get(/databases/$(database)/documents/game/state).data; }
 
-    // حالة اللعبة: الكل يقرأ، المقدّم بس يكتب
     match /game/state {
       allow read: if true;
       allow write: if isHost();
     }
 
-    // الأسئلة والإجابات الصحيحة: للمقدّم بس
+    // questions and answers: host only
     match /rounds/{id}  { allow read, write: if isHost(); }
     match /secrets/{id} { allow read, write: if isHost(); }
 
-    // اللاعبين: الكل يقرأ الأسماء، وكل واحد يكتب نفسه بس
+    // questions of opened rounds (no answers in them)
+    match /pub/{id} {
+      allow read: if true;
+      allow write: if isHost();
+    }
+
     match /players/{uid} {
       allow read: if true;
       allow create, update: if isHost() || (
@@ -33,27 +36,35 @@ service cloud.firestore {
       allow delete: if isHost();
     }
 
-    // الإجابات: الجمل محاولتين، الصور محاولة وحدة، وبس على السؤال الحالي
+    // each player's place in the rounds and when each question started
+    match /prog/{uid} {
+      allow read: if isHost() || (signedIn() && request.auth.uid == uid);
+      allow write: if isHost() || (signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['gid', 'at', 'done', 'st']));
+    }
+
+    // answers: only for open rounds; text 2 tries, pictures 1
     function validAns(id) {
       let d = request.resource.data;
+      let g = game();
       return signedIn()
         && d.uid == request.auth.uid
         && id == d.round + '_' + request.auth.uid
-        && d.keys().hasOnly(['uid', 'round', 'grp', 'text', 'image', 'tries', 'at'])
+        && d.keys().hasOnly(['uid', 'gid', 'round', 'grp', 'text', 'image', 'tries', 'at', 'ms', 'first'])
         && d.text is string && d.text.size() > 0 && d.text.size() <= 400
         && d.tries is list
         && (!('image' in d) || (d.image is string && d.image.size() < 800000))
-        && game().phase == 'play'
-        && game().rk == d.round
-        && game().grp == d.grp;
+        && d.gid == g.gid
+        && d.round in g.openQks
+        && d.grp in g.openGrps;
     }
     match /answers/{id} {
       allow read: if isHost()
         || (signedIn() && id.matches('.*_' + request.auth.uid))
-        || (signedIn() && game().phase in ['reveal', 'final']);
+        || (signedIn() && game().revealOn == true);
       allow create: if isHost() || (validAns(id) && request.resource.data.tries.size() == 1);
       allow update: if isHost() || (validAns(id)
-        && game().cur.type == 'text'
+        && request.resource.data.round in game().textQks
         && resource.data.tries.size() == 1
         && request.resource.data.tries.size() == 2
         && !('pts' in resource.data));

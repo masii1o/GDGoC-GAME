@@ -1,19 +1,20 @@
 import { auth, db, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, query, where,
-  DEPTS, esc, safeImg, toast, configured, compressFile, boardsHTML, revealHTML, stageHTML, timeLeft, fmt } from "./common.js";
+  DEPTS, esc, safeImg, toast, configured, compressFile, boardsHTML, revealHTML, stageHTML } from "./common.js";
 
 const $ = (s) => document.querySelector(s);
 const AR = { tech: "التقني", cme: "CME", media: "الميديا", pr: "PR" };
-const PH = { lobby: "انتظار", play: "الجولة شغّالة", review: "التحكيم", reveal: "عرض النتايج", final: "النهاية" };
+const ST = { open: "مفتوحة", review: "تحكيم", done: "انكشفت" };
 const CATS = ["مثل شعبي", "اسم فيلم", "اسم مسلسل", "اسم أغنية", "جملة مشهورة", "اسم مكان", "اسم أكلة"];
-let S = null, rounds = [], secrets = {}, players = {}, answers = {}, tab = "live", editing = null, formImg = "", fType = "text", started = false, denied = false;
-let unAns = null, smart = null, smartState = "", advancing = false;
+let S = null, rounds = [], secrets = {}, players = {}, answers = {}, progs = {}, tab = "live", view = null, editing = null, formImg = "", fType = "text", started = false, denied = false;
+let unAns = null, smart = null, smartState = "";
 const isPromptType = (x) => x === "prompt";
 const grpOf = (q) => +q.grpNo || (isPromptType(q.type) ? 2 : 1);
 const groups = () => [...new Set(rounds.map(grpOf))].sort((a, b) => a - b);
 const qsOf = (g) => rounds.filter((q) => grpOf(q) === g);
 const qById = (id) => rounds.find((x) => x.id === id);
 const qidOf = (a) => String(a.round || "").slice((S?.gid || "").length + 1);
-const fresh = () => ({ gid: Math.random().toString(36).slice(2, 8), phase: "lobby", grpNo: 0, grp: "", qids: [], qn: 0, qi: 0, rk: "", rid: "", cur: null, mult: 1, endsAt: 0, board: {}, roundPts: {}, reveal: null, showNames: false, sticker: false, showSim: false, deptMode: S?.deptMode || "sum" });
+const gKey = (n) => `${S.gid}-g${n}`;
+const fresh = () => ({ gid: Math.random().toString(36).slice(2, 8), rounds: {}, openGrps: [], openQks: [], textQks: [], reveal: null, revealOn: false, final: false, board: {}, roundPts: {}, showNames: false, showSim: false, sticker: false, deptMode: S?.deptMode || "sum" });
 const stateRef = () => doc(db, "game", "state");
 window.addEventListener("online", () => ($("#net").hidden = true));
 window.addEventListener("offline", () => ($("#net").hidden = false));
@@ -37,20 +38,24 @@ function start() {
   onSnapshot(collection(db, "rounds"), (q) => { rounds = []; q.forEach((d) => rounds.push({ id: d.id, ...d.data() })); rounds.sort((a, b) => grpOf(a) - grpOf(b) || (a.order || 0) - (b.order || 0)); scoreSims(); render(); }, fail);
   onSnapshot(collection(db, "secrets"), (q) => { secrets = {}; q.forEach((d) => (secrets[d.id] = d.data())); render(); }, () => {});
   onSnapshot(stateRef(), async (s) => {
-    if (!s.exists()) { try { await setDoc(stateRef(), fresh()); } catch (e) { fail(); } return; }
+    if (!s.exists() || !s.data().rounds) { try { await setDoc(stateRef(), fresh()); } catch (e) { fail(); } return; }
     S = s.data();
-    if ((unAns?.g || "") !== (S.grp || "")) {
+    if ((unAns?.g || "") !== S.gid) {
       if (unAns) unAns.off(); answers = {};
-      unAns = S.grp ? { g: S.grp, off: onSnapshot(query(collection(db, "answers"), where("grp", "==", S.grp)), (q) => { answers = {}; q.forEach((d) => (answers[d.id] = d.data())); scoreSims(); render(); }, () => {}) } : null;
+      unAns = { g: S.gid, off: onSnapshot(query(collection(db, "answers"), where("gid", "==", S.gid)), (q) => { answers = {}; q.forEach((d) => (answers[d.id] = d.data())); scoreSims(); render(); }, () => {}) };
     }
     render();
   }, () => ($("#net").hidden = false));
   onSnapshot(collection(db, "players"), (q) => { players = {}; q.forEach((d) => (players[d.id] = d.data())); render(); }, () => {});
+  onSnapshot(collection(db, "prog"), (q) => { progs = {}; q.forEach((d) => (progs[d.id] = d.data())); render(); }, () => {});
 }
 
 const ansOf = (qid) => Object.entries(answers).filter(([, a]) => a.round === `${S.gid}-${qid}`).map(([id, a]) => ({ id, ...a }))
-  .sort((a, b) => isPromptType(qById(qid)?.type) ? (b.sim ?? -1) - (a.sim ?? -1) : (a.at || 0) - (b.at || 0));
+  .sort((a, b) => isPromptType(qById(qid)?.type) ? (b.sim ?? -1) - (a.sim ?? -1) : (a.first || a.at || 0) - (b.first || b.at || 0));
 const save = (patch) => updateDoc(stateRef(), patch).catch(() => toast("ما انحفظ، جرّبي مرة ثانية"));
+const status = (n) => S?.rounds?.[n]?.status || "";
+const doneCount = (n) => Object.values(progs).filter((p) => p.gid === S.gid && p.done?.[n]).length;
+const secs = (ms) => ms == null ? "" : (ms / 1000).toFixed(1) + "ث";
 // ---------------- picture similarity ----------------
 // Pixel mode: colours + layout + edges. Smart mode (optional): MobileNet image features, loaded on demand.
 const fcache = new Map();
@@ -90,7 +95,7 @@ function similarity(A, B) {
 let simBusy = false, simAgain = false;
 async function scoreSims() {
   if (simBusy) { simAgain = true; return; }
-  if (!S?.grp) return;
+  if (!S?.gid) return;
   simBusy = true;
   try {
     const mode = smart ? "smart" : "pixel";
@@ -121,17 +126,9 @@ function render(force) {
   if (denied || !S) return;
   const focusIn = document.activeElement && $("#app").contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   const html = `<div class="tabs"><button data-tab="live" aria-selected="${tab === "live"}">التحكم المباشر</button><button data-tab="rounds" aria-selected="${tab === "rounds"}">الأسئلة والصور (${rounds.length})</button></div>` + (tab === "live" ? live() : roundsTab());
-  if (html === lastHTML) return tick();
-  if (!force && focusIn && tab === "rounds") return tick();
-  if (focusIn && tab === "live") {
-    const keep = $("#manual"), wasOpen = keep?.open;
-    const vals = keep ? [...keep.querySelectorAll("input,textarea,select")].map((e) => e.value) : null;
-    $("#app").innerHTML = html; lastHTML = html;
-    const nk = $("#manual");
-    if (nk && vals) { nk.open = wasOpen; [...nk.querySelectorAll("input,textarea,select")].forEach((e, i) => (e.value = vals[i])); }
-    return tick();
-  }
-  $("#app").innerHTML = html; lastHTML = html; tick();
+  if (html === lastHTML) return;
+  if (!force && focusIn) return;
+  $("#app").innerHTML = html; lastHTML = html;
 }
 
 function stats() {
@@ -140,86 +137,75 @@ function stats() {
   return `<div class="stat">${Object.entries(c).map(([k, n]) => `<span style="--c:${DEPTS[k].c}">${AR[k]}: ${n}</span>`).join("")}</div>`;
 }
 const gLabel = (g) => { const qs = qsOf(g), p = qs.filter((q) => isPromptType(q.type)).length; return `الجولة ${g} · ${qs.length} ${qs.length > 2 ? "أسئلة" : "سؤال"}${p ? (p === qs.length ? " (صور)" : " (فيها صور)") : " (جمل)"}`; };
-function startButtons(exclude) {
-  const gs = groups().filter((g) => g !== exclude);
-  return gs.length ? `<div class="grp">${gs.map((g) => `<button class="go" data-startg="${g}">ابدأ ${gLabel(g)}</button>`).join("")}</div>` : "";
-}
 const smartBtn = () => `<small class="mute">نسبة التطابق: ${smartState === "on" ? "ذكية (تفهم محتوى الصورة) ✓" : "عادية (ألوان وتكوين)"}</small>${smartState === "on" ? "" : `<button class="alt" id="smart" ${smartState === "loading" ? "disabled" : ""}>${smartState === "loading" ? "جاري التحميل…" : smartState === "fail" ? "جرّبي التطابق الذكي مرة ثانية" : "شغّلي التطابق الذكي (يحمّل ~15MB)"}</button>`}`;
-const hasPics = () => (S.qids || []).some((id) => isPromptType(qById(id)?.type));
+
+function roundRow(g) {
+  const st = status(g), np = Object.keys(players).length;
+  const chip = st ? `<span class="stat"><span style="--c:${st === "open" ? "#34A853" : st === "review" ? "#FBBC04" : "#4285F4"}">${ST[st]}</span></span>` : "";
+  let btns = "";
+  if (!st) btns = `<button class="go" data-open="${g}">افتحي</button>`;
+  if (st === "open") btns = `<span class="mute">خلّص ${doneCount(g)} من ${np}</span><button class="yel" data-close="${g}">أقفلي وابدئي التحكيم</button>`;
+  if (st === "review") btns = `<button class="go" data-reveal="${g}">اكشفي النتايج</button><button class="alt" data-open="${g}">رجّعيها مفتوحة</button>`;
+  if (st === "done") btns = `<button class="alt" data-reveal="${g}">اعرضي نتايجها</button><button class="alt" data-back="${g}">رجوع للتحكيم</button>`;
+  return `<div class="an" style="--c:#4285F4"><div class="meta"><b>${gLabel(g)}</b>${chip}</div><div class="row">${btns}${st ? `<button class="alt" data-view="${g}">${view === g ? "✓ معروضة تحت" : "شوفي الإجابات"}</button>` : ""}</div></div>`;
+}
 
 function control() {
   const mode = `<label class="f">حساب نقاط الأقسام<select id="deptMode"><option value="sum" ${S.deptMode !== "avg" ? "selected" : ""}>مجموع نقاط الأعضاء</option><option value="avg" ${S.deptMode === "avg" ? "selected" : ""}>متوسط لكل عضو (عادل لو الأقسام مختلفة بالعدد)</option></select></label>`;
-  if (S.phase === "lobby") {
-    return `<h2>${PH.lobby}</h2><p>دخل ${Object.keys(players).length} عضو.</p>${stats()}
-      ${rounds.length ? startButtons() : `<p>ما فيه أسئلة. أضيفيها من تبويب «الأسئلة والصور».</p>`}
-      ${mode}<button class="alt" id="clearPlayers">امسحي كل اللاعبين</button>`;
-  }
-  const head = `<h2>${PH[S.phase]} · الجولة ${esc(S.grpNo)}</h2>`;
-  if (S.phase === "play") {
-    const n = ansOf(S.rid).length;
-    return `${head}<p>السؤال <b>${S.qi + 1}</b> من ${S.qn}${S.mult > 1 ? ` <span class="cr">×${S.mult}</span>` : ""} · وصلت ${n} إجابة من ${Object.keys(players).length} عضو.</p>
-      <p class="mute">الأسئلة تمشي لحالها لما يخلص الوقت. <b>خلّي هالصفحة مفتوحة.</b></p>
-      <div class="row"><button class="alt" id="more">+30 ثانية</button><button class="yel" id="skip">${S.qi + 1 < S.qn ? "السؤال اللي بعده ←" : "أنهي الجولة وابدئي التحكيم"}</button></div>
-      ${hasPics() ? smartBtn() : ""}`;
-  }
-  if (S.phase === "review") return `${head}<p>أعطي كل إجابة من ٠ إلى ٥ (تنضرب بقيمة السؤال)، بعدين اكشفي. الأعضاء يشوفون أول ٣ مراكز.</p>
-      ${hasPics() ? `<button class="alt" id="suggest">اقترحي نقاط الصور من نسبة التطابق</button>${smartBtn()}` : ""}
-      <div class="row"><button class="go" id="reveal">اكشفي النتايج</button></div>`;
-  const toggles = `<div class="toggle"><button class="${S.showNames ? "" : "alt"}" id="names">${S.showNames ? "✓ الأسماء ظاهرة" : "أظهري الأسماء"}</button>
-    ${S.reveal?.type === "prompt" ? `<button class="${S.showSim ? "" : "alt"}" id="showSim">${S.showSim ? "✓ النسب ظاهرة" : "أظهري نسب التطابق"}</button>` : ""}
+  const toggles = `<div class="toggle">
+    <button class="${S.revealOn ? "" : "alt"}" id="revealOn" ${S.reveal ? "" : "disabled"}>${S.revealOn ? `✓ نتايج الجولة ${esc(S.reveal?.grpNo)} ظاهرة · أخفيها` : "أظهري آخر نتايج"}</button>
+    <button class="${S.showNames ? "" : "alt"}" id="names">${S.showNames ? "✓ الأسماء ظاهرة" : "أظهري الأسماء"}</button>
+    <button class="${S.showSim ? "" : "alt"}" id="showSim">${S.showSim ? "✓ النسب ظاهرة" : "أظهري نسب التطابق"}</button>
     <button class="${S.sticker ? "red" : "alt"}" id="sticker">${S.sticker ? "✓ الملصق ظاهر" : "أظهري الملصق للقسم الأخير"}</button></div>`;
-  if (S.phase === "reveal") {
-    return `${head}${toggles}${mode}${startButtons(S.grpNo)}<div class="row"><button class="yel" id="final">النتيجة النهائية 🏆</button><button class="alt" id="back">رجوع للتحكيم</button></div>`;
-  }
-  return `<h2>${PH.final}</h2>${toggles}${mode}<button id="reset">لعبة جديدة (تصفير النقاط)</button>`;
+  return `<h2>${S.final ? "النهاية 🏁" : "الجولات"}</h2><p>دخل ${Object.keys(players).length} عضو. تقدرين تفتحين أكثر من جولة مع بعض.</p>${stats()}
+    <div class="ans">${groups().map(roundRow).join("") || `<p class="mute">ما فيه أسئلة. أضيفيها من تبويب «الأسئلة والصور».</p>`}</div>
+    ${toggles}${mode}
+    <div class="row"><button class="${S.final ? "" : "yel"}" id="final">${S.final ? "✓ النتيجة النهائية ظاهرة · أخفيها" : "النتيجة النهائية 🏆"}</button><button class="alt" id="reset">لعبة جديدة</button><button class="alt" id="clearPlayers">امسحي اللاعبين</button></div>`;
 }
 
-function answerCard(a, q) {
+function answerCard(a, q, badges) {
   const p = players[a.uid] || {}, isP = isPromptType(q?.type);
   return `<div class="an" style="--c:${DEPTS[p.dept]?.c || "#999"}">
     <div class="meta"><span class="dot"></span><b>${esc(p.name || "؟")}</b> · ${AR[p.dept] || ""}${isP ? `<span class="sim big">${a.sim != null ? esc(a.sim) + "%" : "…"}</span>` : ""}</div>
+    <div class="stat">${badges.first === a.id ? `<span style="--c:#FBBC04">🥇 أول واحد جاوب</span>` : ""}${badges.fast === a.id ? `<span style="--c:#34A853">⚡ الأسرع</span>` : ""}<span style="--c:#dfe3ea">⏱ ${esc(secs(a.ms))}</span>${isP ? "" : `<span style="--c:#dfe3ea">محاولات: ${(a.tries || [a.text]).length}</span>`}</div>
     ${isP ? `<div class="pair"><figure><img src="${safeImg(q?.image)}" alt=""><figcaption>صورتك</figcaption></figure><figure><img src="${safeImg(a.image)}" alt=""><figcaption>صورتهم</figcaption></figure></div><p>📝 ${esc(a.text)}</p>`
       : `<ul class="tries">${(a.tries || [a.text]).map((x, i) => `<li>${i + 1}. ${esc(x)}</li>`).join("")}</ul>`}
     <div class="row"><div class="score">${[0, 1, 2, 3, 4, 5].map((v) => `<button class="${a.pts === v ? "on" : ""}" data-score="${esc(a.id)}" data-v="${v}">${v}</button>`).join("")}</div>
     <button class="red" data-delans="${esc(a.id)}" style="min-height:38px;padding:4px 12px">احذفي</button></div></div>`;
 }
-function qHeader(q, i) {
+function qHeader(q, i, n) {
   const isP = isPromptType(q.type);
-  return `<div class="qhead">${isP ? `<img src="${safeImg(q.image)}" alt="">` : `<div class="qn">${i + 1}</div>`}<div><b>السؤال ${i + 1}${(q.mult || 1) > 1 ? ` · ×${q.mult}` : ""}</b>${isP ? "" : `<div>${q.cat ? `<span class="mute">${esc(q.cat)}: </span>` : ""}«${esc(q.text)}»</div>`}${secrets[q.id]?.answer ? `<div class="ok">✓ ${esc(secrets[q.id].answer)}</div>` : ""}</div></div>`;
+  return `<div class="qhead">${isP ? `<img src="${safeImg(q.image)}" alt="">` : `<div class="qn">${i + 1}</div>`}<div><b>السؤال ${i + 1}${(q.mult || 1) > 1 ? ` · ×${q.mult}` : ""}${q.dur ? ` · ${q.dur}ث` : ""}</b> <span class="mute">· جاوب ${n}</span>${isP ? "" : `<div>${q.cat ? `<span class="mute">${esc(q.cat)}: </span>` : ""}«${esc(q.text)}»</div>`}${secrets[q.id]?.answer ? `<div class="ok">✓ ${esc(secrets[q.id].answer)}</div>` : ""}</div></div>`;
 }
 function answersBlock() {
-  if (S.phase === "play") {
-    const q = qById(S.rid); if (!q) return "";
-    const list = ansOf(q.id);
-    return `<h2 class="sec">إجابات السؤال الحالي (${list.length})</h2><div class="ans${isPromptType(q.type) ? " pics" : ""}">${list.map((a) => answerCard(a, q)).join("") || `<p class="mute">ما وصل شي للحين…</p>`}</div>
-      <details id="manual" style="margin-top:12px"><summary>أضيفي إجابة من شات الاجتماع</summary><div class="card" style="margin-top:8px">
-      <input id="mName" maxlength="24" placeholder="الاسم"><select id="mDept">${Object.keys(DEPTS).map((k) => `<option value="${k}">${AR[k]}</option>`).join("")}</select>
-      ${isPromptType(q.type) ? `<label class="f">صورتهم<input type="file" id="mImg" accept="image/*"></label>` : ""}
-      <textarea id="mText" maxlength="400" placeholder="${isPromptType(q.type) ? "البرومبت" : "الإجابة"}"></textarea><button class="alt" id="mAdd">أضيفي</button></div></details>`;
-  }
-  if (S.phase === "review" || S.phase === "reveal") {
-    return `<h2 class="sec">${S.phase === "review" ? "حكّمي إجابات الجولة" : "إجابات الجولة"}</h2>` + (S.qids || []).map((id, i) => {
+  if (view == null || !S.rounds?.[view]) return "";
+  const qids = S.rounds[view].qids || [];
+  const hasP = qids.some((id) => isPromptType(qById(id)?.type));
+  return `<h2 class="sec">إجابات الجولة ${view} · ${ST[status(view)] || ""}</h2>
+    ${hasP ? `<div class="row"><button class="alt" id="suggest" data-g="${view}">اقترحي نقاط الصور من نسبة التطابق</button>${smartBtn()}</div>` : ""}` +
+    qids.map((id, i) => {
       const q = qById(id); if (!q) return "";
       const list = ansOf(id);
-      return qHeader(q, i) + `<div class="ans${isPromptType(q.type) ? " pics" : ""}">${list.map((a) => answerCard(a, q)).join("") || `<p class="mute">ما فيه إجابات.</p>`}</div>`;
+      const byFirst = [...list].sort((a, b) => (a.first || a.at) - (b.first || b.at))[0];
+      const byFast = [...list].filter((a) => a.ms != null).sort((a, b) => a.ms - b.ms)[0];
+      const badges = { first: byFirst?.id, fast: byFast?.id };
+      return qHeader(q, i, list.length) + `<div class="ans${isPromptType(q.type) ? " pics" : ""}">${list.map((a) => answerCard(a, q, badges)).join("") || `<p class="mute">ما فيه إجابات للحين.</p>`}</div>`;
     }).join("");
-  }
-  return "";
 }
 
 function live() {
-  const preview = S.phase === "play" && S.cur ? stageHTML(S) : "";
   const imgs = Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, a.image]));
-  return `<div class="grid2"><div class="card">${control()}</div><div class="stage">${preview}</div></div>
-    ${S.phase === "reveal" ? `<details open style="margin-top:16px"><summary>اللي يشوفه الأعضاء الحين</summary>${revealHTML(S, players, null, imgs)}</details>` : ""}
+  return `<div class="card">${control()}</div>
+    ${S.revealOn && S.reveal ? `<details style="margin-top:16px"><summary>اللي يشوفه الأعضاء الحين (نتايج الجولة ${esc(S.reveal.grpNo)})</summary>${revealHTML(S, players, null, imgs)}</details>` : ""}
     ${answersBlock()}
-    ${S.phase === "reveal" || S.phase === "final" || S.phase === "lobby" ? boardsHTML({ ...S, showNames: true }, players, null) : ""}`;
+    ${boardsHTML({ ...S, showNames: true }, players, null)}`;
 }
 
 function roundsTab() {
   const e = editing ? qById(editing) : null;
   const isP = isPromptType(fType);
   const gDefault = e ? grpOf(e) : isP ? 2 : 1;
+  const durDefault = e ? (e.dur || 0) : isP ? 0 : 45;
   return `<div class="grid2">
   <div class="card"><h2>${e ? "تعديل سؤال" : "أضيفي سؤال"}</h2>
     <label class="f">النوع<select id="fType"><option value="text" ${!isP ? "selected" : ""}>جملة مترجمة (مثل، فيلم، أغنية…) · محاولتين</option><option value="prompt" ${isP ? "selected" : ""}>صورة: يسوّون صورة تشبهها · محاولة وحدة</option></select></label>
@@ -231,59 +217,61 @@ function roundsTab() {
          <label class="f">البرومبت اللي سوّيتي فيه الصورة (اختياري، يطلع بالنتايج)<textarea id="fAns" maxlength="400">${esc(e ? secrets[e.id]?.answer || "" : "")}</textarea></label>`}
     <div class="row">
       <label class="f" style="flex:1">الجولة<select id="fGrp">${[1, 2, 3, 4, 5].map((g) => `<option value="${g}" ${gDefault === g ? "selected" : ""}>الجولة ${g}</option>`).join("")}</select></label>
-      <label class="f" style="flex:1">الوقت<select id="fDur">${[20, 30, 45, 60, 90, 120, 180, 240, 300].map((s) => `<option value="${s}" ${(e?.dur || (isP ? 180 : 45)) === s ? "selected" : ""}>${s >= 120 ? s / 60 + " دقايق" : s + " ثانية"}</option>`).join("")}</select></label>
+      <label class="f" style="flex:1">الوقت (يبدأ لما يفتح السؤال)<select id="fDur">${[0, 15, 20, 30, 45, 60, 90, 120, 180, 300].map((s) => `<option value="${s}" ${durDefault === s ? "selected" : ""}>${s === 0 ? "بدون وقت" : s >= 120 ? s / 60 + " دقايق" : s + " ثانية"}</option>`).join("")}</select></label>
       <label class="f" style="flex:1">القيمة<select id="fMult">${[1, 2, 3].map((m) => `<option value="${m}" ${(e?.mult || 1) === m ? "selected" : ""}>×${m}</option>`).join("")}</select></label>
     </div>
     <div class="row"><button class="go" id="fSave">${e ? "احفظي التعديل" : "أضيفي السؤال"}</button>${e ? `<button class="alt" id="fCancel">إلغاء</button>` : ""}</div>
   </div>
-  <div>${groups().map((g) => `<h2 class="sec" style="margin-top:0">${gLabel(g)}</h2><div class="rlist" style="margin-bottom:18px">${qsOf(g).map((r, i, arr) => `
+  <div>${groups().map((g) => `<h2 class="sec" style="margin-top:0">${gLabel(g)}</h2><div class="rlist" style="margin-bottom:18px">${qsOf(g).map((r, i) => `
     <div class="rl"><b>${i + 1}</b>${isPromptType(r.type) ? `<img class="th" src="${safeImg(r.image)}" alt="">` : `<div class="th">💬</div>`}
-      <div><b>${isPromptType(r.type) ? "صورة" : esc(r.cat || "جملة")}</b> · ${r.dur || 45}ث${(r.mult || 1) > 1 ? ` · ×${r.mult}` : ""}<small>${esc(isPromptType(r.type) ? secrets[r.id]?.answer || "" : r.text)}</small></div>
+      <div><b>${isPromptType(r.type) ? "صورة" : esc(r.cat || "جملة")}</b> · ${r.dur ? r.dur + "ث" : "بدون وقت"}${(r.mult || 1) > 1 ? ` · ×${r.mult}` : ""}<small>${esc(isPromptType(r.type) ? secrets[r.id]?.answer || "" : r.text)}</small></div>
       <div class="row"><button class="alt" data-up="${r.id}" ${i ? "" : "disabled"}>▲</button><button class="alt" data-edit="${r.id}">تعديل</button><button class="red" data-del="${r.id}">حذف</button></div></div>`).join("")}</div>`).join("") || `<p class="mute">ما فيه أسئلة للحين.</p>`}</div></div>`;
 }
 
-// ---------------- the clock: questions move on by themselves ----------------
-function tick() {
-  const el = $("#timer");
-  if (S?.phase !== "play") { el.textContent = ""; return; }
-  const s = timeLeft(S); el.textContent = fmt(s); el.className = s <= 10 ? "low" : "";
-  // 2 s of grace so last-second answers land, then move on
-  if (!s && !advancing && Date.now() - S.endsAt > 2000) { advancing = true; nextQuestion().finally(() => (advancing = false)); }
-}
-setInterval(tick, 250);
-
 // ---------------- actions ----------------
-function qPatch(q, i) {
-  return { qi: i, rid: q.id, rk: `${S.gid}-${q.id}`, mult: q.mult || 1, endsAt: Date.now() + (q.dur || 45) * 1000,
-    cur: isPromptType(q.type) ? { type: "prompt", image: q.image } : { type: "text", cat: q.cat || "", text: q.text } };
-}
-async function startGroup(g) {
-  const qs = qsOf(g); if (!qs.length) return;
+const allOpen = (roundsMap) => {
+  const grps = [], qks = [], txt = [];
+  for (const [n, r] of Object.entries(roundsMap)) if (r.status === "open") {
+    grps.push(gKey(n));
+    for (const id of r.qids) { qks.push(`${S.gid}-${id}`); if (!isPromptType(qById(id)?.type)) txt.push(`${S.gid}-${id}`); }
+  }
+  return { openGrps: grps, openQks: qks, textQks: txt };
+};
+async function openRound(n) {
+  const qs = qsOf(n); if (!qs.length) return;
   if (qs.some((q) => isPromptType(q.type) && !q.image)) return toast("فيه سؤال صورة بدون صورة");
-  await save({ phase: "play", grpNo: g, grp: `${S.gid}-g${g}`, qids: qs.map((q) => q.id), qn: qs.length, reveal: null, showSim: false, ...qPatch(qs[0], 0) });
+  const qids = S.rounds?.[n]?.qids?.length ? S.rounds[n].qids : qs.map((q) => q.id);
+  // publish the questions (never the answers) for the players' phones
+  for (const [i, id] of qids.entries()) {
+    const q = qById(id); if (!q) continue;
+    await setDoc(doc(db, "pub", `${S.gid}-${id}`), { gid: S.gid, grp: gKey(n), i, type: isPromptType(q.type) ? "prompt" : "text", cat: q.cat || "", text: q.text || "", image: q.image || "", dur: q.dur || 0, mult: q.mult || 1 });
+  }
+  const rmap = { ...(S.rounds || {}), [n]: { status: "open", qids } };
+  await save({ rounds: rmap, ...allOpen(rmap), final: false });
+  view = n;
 }
-async function nextQuestion() {
-  if (S?.phase !== "play") return;
-  const i = S.qi + 1, q = qById(S.qids[i]);
-  if (q) await save(qPatch(q, i));
-  else await save({ phase: "review", endsAt: 0 });
+async function setStatus(n, st) {
+  const rmap = { ...(S.rounds || {}), [n]: { ...S.rounds[n], status: st } };
+  await save({ rounds: rmap, ...allOpen(rmap) });
 }
-async function doReveal() {
-  const pts = {}, best = {};
+async function doReveal(n) {
+  const grp = gKey(n), pts = {}, best = {};
   for (const [id, a] of Object.entries(answers)) {
+    if (a.grp !== grp) continue;
     const q = qById(qidOf(a)); if (!q) continue;
     const p = (a.pts || 0) * (q.mult || 1);
     if (p) pts[a.uid] = (pts[a.uid] || 0) + p;
     if (a.image && (!best[a.uid] || p > best[a.uid].p || (p === best[a.uid].p && (a.sim ?? 0) > (best[a.uid].sim ?? 0)))) best[a.uid] = { p, aid: id, sim: a.sim };
   }
   const top = Object.entries(pts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([uid, p]) => ({ uid, pts: p, ...(best[uid] ? { aid: best[uid].aid, ...(best[uid].sim != null ? { sim: best[uid].sim } : {}) } : {}) }));
-  const qs = (S.qids || []).map(qById).filter(Boolean);
+  const qs = (S.rounds[n]?.qids || []).map(qById).filter(Boolean);
   const type = qs.length && qs.every((q) => isPromptType(q.type)) ? "prompt" : "text";
   const ans = qs.filter((q) => secrets[q.id]?.answer).map((q) => ({ q: isPromptType(q.type) ? "" : q.text, a: secrets[q.id].answer }));
-  const roundPts = { ...(S.roundPts || {}), [S.grp]: pts };
+  const roundPts = { ...(S.roundPts || {}), [grp]: pts };
   const board = {};
   for (const [g, m] of Object.entries(roundPts)) if (g.startsWith(S.gid + "-")) for (const [u, p] of Object.entries(m)) board[u] = (board[u] || 0) + p;
-  await save({ phase: "reveal", reveal: { grpNo: S.grpNo, type, top, pts, answers: ans }, roundPts, board });
+  const rmap = { ...(S.rounds || {}), [n]: { ...S.rounds[n], status: "done" } };
+  await save({ rounds: rmap, ...allOpen(rmap), reveal: { grpNo: n, grp, type, top, pts, answers: ans }, revealOn: true, roundPts, board, final: false });
 }
 
 document.addEventListener("submit", async (e) => {
@@ -312,36 +300,26 @@ document.addEventListener("click", async (e) => {
   if (id === "out") { await signOut(auth); location.reload(); return; }
   if (b.dataset.tab) { tab = b.dataset.tab; lastHTML = ""; render(true); return; }
   if (!S) return;
-  if (b.dataset.startg) return startGroup(+b.dataset.startg);
-  if (id === "more") return save({ endsAt: Math.max(Date.now(), S.endsAt) + 30000 });
-  if (id === "skip") { if (advancing) return; advancing = true; try { await nextQuestion(); } finally { advancing = false; } return; }
-  if (id === "reveal") return doReveal();
-  if (id === "back") return save({ phase: "review" });
-  if (id === "final") return save({ phase: "final" });
+  if (b.dataset.open) { b.disabled = true; await openRound(+b.dataset.open); return; }
+  if (b.dataset.close) { view = +b.dataset.close; return setStatus(+b.dataset.close, "review"); }
+  if (b.dataset.back) { view = +b.dataset.back; return setStatus(+b.dataset.back, "review"); }
+  if (b.dataset.reveal) return doReveal(+b.dataset.reveal);
+  if (b.dataset.view) { view = +b.dataset.view; lastHTML = ""; render(true); return; }
+  if (id === "revealOn") return save({ revealOn: !S.revealOn });
+  if (id === "final") return save({ final: !S.final, revealOn: false });
   if (id === "names") return save({ showNames: !S.showNames });
   if (id === "showSim") return save({ showSim: !S.showSim });
   if (id === "sticker") return save({ sticker: !S.sticker });
   if (id === "smart") return enableSmart();
-  if (id === "reset") { if (confirm("تصفير كل النقاط وبدء لعبة جديدة؟")) await setDoc(stateRef(), fresh()); return; }
+  if (id === "reset") { if (confirm("تصفير كل النقاط والجولات وبدء لعبة جديدة؟")) { view = null; await setDoc(stateRef(), fresh()); } return; }
   if (id === "clearPlayers") { if (confirm("مسح كل اللاعبين؟ لازم يدخلون من جديد.")) for (const pid of Object.keys(players)) await deleteDoc(doc(db, "players", pid)); return; }
   if (id === "suggest") {
-    b.disabled = true;
-    for (const [aid, a] of Object.entries(answers)) if (a.pts == null && a.sim != null) { try { await updateDoc(doc(db, "answers", aid), { pts: Math.max(1, Math.round(a.sim / 20)) }); } catch (err) {} }
+    b.disabled = true; const grp = gKey(+b.dataset.g);
+    for (const [aid, a] of Object.entries(answers)) if (a.grp === grp && a.pts == null && a.sim != null) { try { await updateDoc(doc(db, "answers", aid), { pts: Math.max(1, Math.round(a.sim / 20)) }); } catch (err) {} }
     toast("اقترحت النقاط ✓ عدّلي اللي تبينه"); b.disabled = false; return;
   }
   if (b.dataset.score) { try { await updateDoc(doc(db, "answers", b.dataset.score), { pts: +b.dataset.v }); } catch (err) { toast("ما انحفظت النقاط"); } return; }
   if (b.dataset.delans) { if (confirm("حذف هالإجابة؟")) await deleteDoc(doc(db, "answers", b.dataset.delans)); return; }
-  if (id === "mAdd") {
-    const n = $("#mName").value.trim().slice(0, 24), tx = $("#mText").value.trim().slice(0, 400), d = $("#mDept").value;
-    if (!n || !tx) return toast("اكتبي الاسم والإجابة");
-    let image = "";
-    if (S.cur?.type === "prompt") { const f = $("#mImg")?.files?.[0]; if (!f) return toast("اختاري صورتهم"); try { image = await compressFile(f); } catch (err) { return toast("ما قدرنا نقرأ الصورة"); } }
-    const existing = Object.entries(players).find(([, p]) => p.manual && p.name === n && p.dept === d);
-    const pid = existing ? existing[0] : "m" + Math.random().toString(36).slice(2, 10);
-    if (!existing) await setDoc(doc(db, "players", pid), { name: n, dept: d, at: Date.now(), manual: true });
-    await setDoc(doc(db, "answers", `${S.rk}_${pid}`), { uid: pid, round: S.rk, grp: S.grp, text: tx, tries: [tx], at: Date.now(), ...(image ? { image } : {}) });
-    $("#mText").value = ""; toast("انضافت ✓"); return;
-  }
   // questions editor
   if (b.dataset.edit) { editing = b.dataset.edit; fType = isPromptType(qById(editing)?.type) ? "prompt" : "text"; formImg = ""; lastHTML = ""; render(true); window.scrollTo(0, 0); return; }
   if (id === "fCancel") { editing = null; formImg = ""; lastHTML = ""; render(true); return; }
